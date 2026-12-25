@@ -91,7 +91,7 @@ def classify(f):
     if cat in ("B.mat3.determinant", "B.mat4.determinant"):
         n = "Mat3" if "mat3" in cat else "Mat4"
         if str(f.get("blood")).lower() == "nan":
-            return "hard", f"pkg/math {n} determinant returns NaN for a finite result"
+            return "hard", f"pkg/math {n} determinant returns NaN instead of +/-Inf on f32 overflow"
         return "hard", f"pkg/math {n} determinant"
     if cat.startswith("A."):
         return "hard", f"pkg/blas {cat}"
@@ -228,13 +228,17 @@ def build_steps(plat):
         return ["sudo apt-get install -y clang libopenblas-dev python3-mpmath",
                 "mkdir -p /tmp/blaslink",
                 "ln -sfn \"$(ls /usr/lib/*/libopenblas.so.0 | head -1)\" /tmp/blaslink/libopenblas.so",
+                "blood pkg fetch",
                 "LIBRARY_PATH=/tmp/blaslink blood build math_blas_oracle.main -o bin/driver",
                 "python3 oracle/run_all.py"]
     if plat.startswith("macos"):
         return ["python3 -m pip install mpmath",
+                "blood pkg fetch",
                 "blood build math_blas_oracle.main -o bin/driver",
                 "python3 oracle/run_all.py"]
     return ["python -m pip install mpmath",
+            "python oracle/windows_ref_only.py",
+            "blood pkg fetch",
             "blood build math_blas_oracle.main -o bin/driver.exe",
             "python oracle/run_all.py --skip-cblas"]
 
@@ -267,7 +271,7 @@ def write_issue(path, meta, groups, plats=None):
         for g in acc:
             L.append(f"| {g['bug']} | {g['count']} | {'' if g['max_ulp'] is None else g['max_ulp']} |")
         L.append("")
-    L += ["## Steps", "", fence, "git clone https://github.com/OWNER/" + REPO + ".git", "cd " + REPO]
+    L += ["## Steps", "", fence, "git clone https://github.com/nsram/" + REPO + ".git", "cd " + REPO]
     L += build_steps(meta["platform"])
     L += [fence, ""]
     open(path, "w", encoding="utf-8", newline="\n").write("\n".join(L) + "\n")

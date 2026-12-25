@@ -294,11 +294,15 @@ def write_issue(path, runs):
         for b in abugs:
             L.append(f"| {b} | " + " | ".join(str(accs[k].get(b, 0)) for k in keys) + " |")
         L.append("")
-    L += ["## Steps", "", fence, f"git clone https://github.com/OWNER/{REPO}.git", f"cd {REPO}",
+    run_url = ""
+    if os.environ.get("GITHUB_SERVER_URL") and os.environ.get("GITHUB_REPOSITORY") and os.environ.get("GITHUB_RUN_ID"):
+        run_url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+    footer = f"Full tables are in the combined report artifact of this workflow run: {run_url}" if run_url else f"Full tables are in the combined report artifact of the {REPO} workflow run."
+    L += ["## Steps", "", fence, f"git clone https://github.com/nsram/{REPO}.git", f"cd {REPO}",
           "python3 -m pip install mpmath",
+          "blood pkg fetch",
           "blood build math_blas_oracle.main -o bin/driver    # Linux: see README for the OpenBLAS link path",
-          "python3 oracle/run_all.py", fence, "",
-          f"Full tables are in the combined report artifact of the {REPO} workflow run.", ""]
+          "python3 oracle/run_all.py", fence, "", footer, ""]
     open(path, "w", encoding="utf-8", newline="\n").write("\n".join(L) + "\n")
 
 

@@ -19,7 +19,7 @@ Reference answers come from:
 
 Findings are split into two tiers:
 
-* **Hard bugs**: wrong special values, errors above 1 ULP, any `pkg/blas` or `pkg/math` failure. On Blood 0.0.23 these are `std.f32.exp` flushing subnormal results to zero, and `Mat3`/`Mat4` determinant returning NaN for large finite results.
+* **Hard bugs**: wrong special values, errors above 1 ULP, any `pkg/blas` or `pkg/math` failure. On Blood 0.0.23 these are `std.f32.exp` flushing subnormal results to zero, and `Mat3`/`Mat4` determinant returning NaN instead of +/-Inf on f32 overflow.
 * **Accuracy tracking**: 1 ULP differences against the correctly rounded result, counted per function. Informational.
 
 ## Why these oracles
@@ -64,6 +64,7 @@ Linux x86-64 (OpenBLAS for `blas.cblas.Live`):
 sudo apt-get install -y clang libopenblas-dev
 mkdir -p /tmp/blaslink
 ln -sfn "$(ls /usr/lib/*/libopenblas.so.0 | head -1)" /tmp/blaslink/libopenblas.so
+blood pkg fetch
 LIBRARY_PATH=/tmp/blaslink blood build math_blas_oracle.main -o bin/driver
 blood check
 blood lint
@@ -73,6 +74,7 @@ python3 oracle/run_all.py
 macOS 15+ arm64 (Accelerate):
 
 ```
+blood pkg fetch
 blood build math_blas_oracle.main -o bin/driver
 blood check
 blood lint
@@ -83,6 +85,7 @@ Windows x86-64 (experimental in Blood 0.x; needs Clang 16+, lld-link, MSVC Build
 
 ```
 python oracle/windows_ref_only.py
+blood pkg fetch
 blood build math_blas_oracle.main -o bin/driver.exe
 blood check
 blood lint
@@ -115,12 +118,12 @@ python3 oracle/combine_reports.py artifacts --out-dir combined
 
 ## GitHub Actions
 
-The `oracle` workflow runs on pushes to `main`, every Monday at 13:00 UTC, and on manual dispatch. For a manual run, open Actions, choose `oracle`, click Run workflow, and optionally set `blood_version` to `latest` or a version such as `0.0.23`.
+The `Numerics Check` workflow (`.github/workflows/oracle.yml`) runs on pushes to `main`, every Monday at 13:00 UTC, and on manual dispatch. For a manual run, open Actions, choose `Numerics Check`, click Run workflow, and optionally set `blood_version` to `latest` or a version such as `0.0.23`.
 
-* `ubuntu-latest` (Linux x86-64) and `macos-15` (macOS arm64) install Blood with the official `install.sh`, then run `blood check`, `blood lint`, `blood build` and the full oracle, including `blas.cblas.Live`.
+* `ubuntu-latest` (Linux x86-64) and `macos-15` (macOS arm64) install Blood with the official `install.sh`, then run `blood pkg update`, `blood pkg fetch`, `blood check`, `blood lint`, `blood build` and the full oracle, including `blas.cblas.Live`.
 * `windows-latest` (Windows x86-64) installs Blood with the official `install.ps1`, sets up MSVC and the Windows SDK, runs `python oracle/windows_ref_only.py` to remove the `blas.cblas` dependency (it declares no Windows link libraries), and runs the oracle with `--skip-cblas`. Windows is experimental in Blood 0.x, so this job is allowed to fail without failing the workflow.
 * Each job adds its `report.md` to the run summary and uploads `results/` as `oracle-results-linux`, `oracle-results-macos` or `oracle-results-windows`.
-* The `combine-report` job downloads those artifacts and uploads `combined-report.md` and `combined-issue.md` as `oracle-combined-report`. It also adds `combined-report.md` to the run summary.
+* The `Combined Report` job downloads those artifacts and uploads `combined-report.md` and `combined-issue.md` as `oracle-combined-report`. It also adds `combined-report.md` to the run summary.
 
 Hard bugs do not fail the workflow, so the reports are always produced and uploaded.
 
@@ -128,6 +131,6 @@ Hard bugs do not fail the workflow, so the reports are always produced and uploa
 
 1. Open the workflow run and download the `oracle-combined-report` artifact.
 2. Open `combined-issue.md`. It lists each hard bug, the platforms where it reproduces, hex inputs, Blood and oracle outputs, and reproduction commands.
-3. Paste the body into a new issue on https://github.com/anomalyco/blood/issues and use the `Title:` line as the issue title. Replace `OWNER` in the clone URL with your GitHub user name.
+3. Paste the body into a new issue on https://github.com/anomalyco/blood/issues and use the `Title:` line as the issue title.
 
 For a single platform, use `issue-report.md` from that platform's `oracle-results-*` artifact.
