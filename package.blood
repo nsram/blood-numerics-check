@@ -1,0 +1,6 @@
+Package {
+    name: "math_blas_oracle"
+    version: "0.1.0"
+    entry: "math_blas_oracle.main"
+    deps: [Dep { name: "blas", source: .Blood }, Dep { name: "math", source: .Blood }, Dep { name: "blas.cblas", source: .Blood, allow_ffi: true }]
+}

@@ -1,0 +1,15 @@
+bin/
+results/
+combined/
+artifacts/
+__pycache__/
+*.pyc
+.blood/
+*.zip
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj

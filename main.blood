@@ -1,0 +1,401 @@
+namespace math_blas_oracle
+
+priv fn tok(ts: [str], i: u64) -> str fails { std.Malformed } {
+    if i >= ts.len() { fail std.Malformed { at: 0 } }
+    ts[i].clone()
+}
+
+priv fn u(ts: [str], i: u64) -> u64 fails { std.Malformed, std.Overflow } {
+    std.num.parse_u64_radix(tok(ts, i)?, 16)?
+}
+
+priv fn f32v(ts: [str], i: u64) -> f32 fails { std.Malformed, std.Overflow } {
+    std.f32.from_bits((std.num.parse_u64_radix(tok(ts, i)?, 16)? & 0xffff_ffff).to_u32())
+}
+
+priv fn f64v(ts: [str], i: u64) -> f64 fails { std.Malformed, std.Overflow } {
+    std.f64.from_bits(u(ts, i)?)
+}
+
+priv fn vec32(ts: [str], start: u64, len: u64) -> Vec<f32> fails { std.Malformed, std.Overflow } {
+    let out: Vec<f32> = []
+    for i in 0u64..len {
+        out.push(f32v(ts, start + i)?)
+    }
+    out
+}
+
+priv fn vec64(ts: [str], start: u64, len: u64) -> Vec<f64> fails { std.Malformed, std.Overflow } {
+    let out: Vec<f64> = []
+    for i in 0u64..len {
+        out.push(f64v(ts, start + i)?)
+    }
+    out
+}
+
+priv fn h32(mut s: str, x: f32) {
+    s.push(" ")
+    s.push_hex_u64(x.to_bits().to_u64(), 8)
+}
+
+priv fn h64(mut s: str, x: f64) {
+    s.push(" ")
+    s.push_hex_u64(x.to_bits(), 16)
+}
+
+priv fn dump32(mut s: str, v: [f32]) {
+    for x in v { h32(mut s, x) }
+}
+
+priv fn dump64(mut s: str, v: [f64]) {
+    for x in v { h64(mut s, x) }
+}
+
+priv fn err_str(e: blas.Error) -> str {
+    match e {
+        .InvalidStride { inc } => "err InvalidStride $inc"
+        .InvalidLeadingDim { expected, actual } => "err InvalidLeadingDim $expected $actual"
+        .BufferTooSmall { expected, actual } => "err BufferTooSmall $expected $actual"
+        .DimensionOverflow => "err DimensionOverflow"
+    }
+}
+
+priv fn trans(ts: [str], i: u64) -> blas.Transpose fails { std.Malformed, std.Overflow } {
+    if u(ts, i)? == 0u64 { .NoTrans } else { .Trans }
+}
+
+priv fn v3(ts: [str], i: u64) -> math.Vec3 fails { std.Malformed, std.Overflow } {
+    math.Vec3.new(f32v(ts, i)?, f32v(ts, i + 1u64)?, f32v(ts, i + 2u64)?)
+}
+
+priv fn v4(ts: [str], i: u64) -> math.Vec4 fails { std.Malformed, std.Overflow } {
+    math.Vec4.new(f32v(ts, i)?, f32v(ts, i + 1u64)?, f32v(ts, i + 2u64)?, f32v(ts, i + 3u64)?)
+}
+
+priv fn m3(ts: [str], i: u64) -> math.Mat3 fails { std.Malformed, std.Overflow } {
+    math.Mat3.from_cols(v3(ts, i)?, v3(ts, i + 3u64)?, v3(ts, i + 6u64)?)
+}
+
+priv fn m4(ts: [str], i: u64) -> math.Mat4 fails { std.Malformed, std.Overflow } {
+    math.Mat4.from_cols(v4(ts, i)?, v4(ts, i + 4u64)?, v4(ts, i + 8u64)?, v4(ts, i + 12u64)?)
+}
+
+priv fn q4(ts: [str], i: u64) -> math.Quat fails { std.Malformed, std.Overflow } {
+    math.Quat.from_xyzw(f32v(ts, i)?, f32v(ts, i + 1u64)?, f32v(ts, i + 2u64)?, f32v(ts, i + 3u64)?)
+}
+
+priv fn put3(mut s: str, v: math.Vec3) {
+    h32(mut s, v.x)
+    h32(mut s, v.y)
+    h32(mut s, v.z)
+}
+
+priv fn putm3(mut s: str, m: math.Mat3) {
+    put3(mut s, m.x_axis)
+    put3(mut s, m.y_axis)
+    put3(mut s, m.z_axis)
+}
+
+priv fn putm4(mut s: str, m: math.Mat4) {
+    for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis] {
+        h32(mut s, c.x)
+        h32(mut s, c.y)
+        h32(mut s, c.z)
+        h32(mut s, c.w)
+    }
+}
+
+priv fn putq(mut s: str, q: math.Quat) {
+    h32(mut s, q.x)
+    h32(mut s, q.y)
+    h32(mut s, q.z)
+    h32(mut s, q.w)
+}
+
+priv fn euler(ts: [str], i: u64) -> math.EulerRot fails { std.Malformed, std.Overflow } {
+    match u(ts, i)? {
+        0 => .Zyx
+        1 => .Zxy
+        2 => .Yxz
+        3 => .Yzx
+        4 => .Xyz
+        _ => .Xzy
+    }
+}
+
+priv fn run_float(ts: [str]) -> str fails { std.Malformed, std.Overflow } {
+    let kind = tok(ts, 0)?
+    let op = tok(ts, 1)?
+    let out: str = "ok"
+    if kind == "f32" {
+        let a = f32v(ts, 2)?
+        let r = match op {
+            "atan" => std.f32.atan(a)
+            "asin" => std.f32.asin(a)
+            "acos" => std.f32.acos(a)
+            "exp" => std.f32.exp(a)
+            "atan2" => std.f32.atan2(a, f32v(ts, 3)?)
+            "hypot" => std.f32.hypot(a, f32v(ts, 3)?)
+            "rem_euclid" => std.f32.rem_euclid(a, f32v(ts, 3)?)
+            "fma" => std.f32.fma(a, f32v(ts, 3)?, f32v(ts, 4)?)
+            _ => fail std.Malformed { at: 0 }
+        }
+        h32(mut out, r)
+    } else {
+        let a = f64v(ts, 2)?
+        let r = match op {
+            "atan" => std.f64.atan(a)
+            "asin" => std.f64.asin(a)
+            "acos" => std.f64.acos(a)
+            "exp" => std.f64.exp(a)
+            "atan2" => std.f64.atan2(a, f64v(ts, 3)?)
+            "hypot" => std.f64.hypot(a, f64v(ts, 3)?)
+            "rem_euclid" => std.f64.rem_euclid(a, f64v(ts, 3)?)
+            "fma" => std.f64.fma(a, f64v(ts, 3)?, f64v(ts, 4)?)
+            _ => fail std.Malformed { at: 0 }
+        }
+        h64(mut out, r)
+    }
+    out
+}
+
+// BLAS line layout (all integers hex):
+// blas OP n incx incy xlen [x..] ylen [y..]                       (dot)
+// blas OP n alpha incx incy xlen [x..] ylen [y..]                 (axpy)
+// blas OP n alpha incx xlen [x..]                                (scal, nrm2)
+// blas OP trans m n alpha lda alen [a..] incx xlen [x..] beta incy ylen [y..]   (gemv)
+// blas OP ta tb m n k alpha lda alen [a..] ldb blen [b..] beta ldc clen [c..]  (gemm)
+priv fn run_blas(ts: [str]) -> str needs { blas.Blas } fails { std.Malformed, std.Overflow } {
+    let op = tok(ts, 1)?
+    let single = op.starts_with("s")
+    let out: str = "ok"
+        if op == "sdot" || op == "ddot" {
+            let n = u(ts, 2)?
+            let incx = u(ts, 3)?
+            let incy = u(ts, 4)?
+            let xl = u(ts, 5)?
+            let p = 6u64 + xl
+            let yl = u(ts, p)?
+            if single {
+                let x = vec32(ts, 6, xl)?
+                let y = vec32(ts, p + 1u64, yl)?
+                let r = try { blas.Blas.sdot(n, x, incx, y, incy)? } catch { e => return err_str(e) }
+                h32(mut out, r)
+            } else {
+                let x = vec64(ts, 6, xl)?
+                let y = vec64(ts, p + 1u64, yl)?
+                let r = try { blas.Blas.ddot(n, x, incx, y, incy)? } catch { e => return err_str(e) }
+                h64(mut out, r)
+            }
+        } else if op == "saxpy" || op == "daxpy" {
+            let n = u(ts, 2)?
+            let incx = u(ts, 4)?
+            let incy = u(ts, 5)?
+            let xl = u(ts, 6)?
+            let p = 7u64 + xl
+            let yl = u(ts, p)?
+            if single {
+                let alpha = f32v(ts, 3)?
+                let x = vec32(ts, 7, xl)?
+                let y = vec32(ts, p + 1u64, yl)?
+                try { blas.Blas.saxpy(n, alpha, x, incx, mut y, incy)? } catch { e => return err_str(e) }
+                dump32(mut out, y)
+            } else {
+                let alpha = f64v(ts, 3)?
+                let x = vec64(ts, 7, xl)?
+                let y = vec64(ts, p + 1u64, yl)?
+                try { blas.Blas.daxpy(n, alpha, x, incx, mut y, incy)? } catch { e => return err_str(e) }
+                dump64(mut out, y)
+            }
+        } else if op == "sscal" || op == "dscal" || op == "snrm2" || op == "dnrm2" {
+            let n = u(ts, 2)?
+            let incx = u(ts, 4)?
+            let xl = u(ts, 5)?
+            if op == "sscal" {
+                let alpha = f32v(ts, 3)?
+                let x = vec32(ts, 6, xl)?
+                try { blas.Blas.sscal(n, alpha, mut x, incx)? } catch { e => return err_str(e) }
+                dump32(mut out, x)
+            } else if op == "dscal" {
+                let alpha = f64v(ts, 3)?
+                let x = vec64(ts, 6, xl)?
+                try { blas.Blas.dscal(n, alpha, mut x, incx)? } catch { e => return err_str(e) }
+                dump64(mut out, x)
+            } else if op == "snrm2" {
+                let x = vec32(ts, 6, xl)?
+                let r = try { blas.Blas.snrm2(n, x, incx)? } catch { e => return err_str(e) }
+                h32(mut out, r)
+            } else {
+                let x = vec64(ts, 6, xl)?
+                let r = try { blas.Blas.dnrm2(n, x, incx)? } catch { e => return err_str(e) }
+                h64(mut out, r)
+            }
+        } else if op == "sgemv" || op == "dgemv" {
+            let tr = trans(ts, 2)?
+            let m = u(ts, 3)?
+            let n = u(ts, 4)?
+            let lda = u(ts, 6)?
+            let alen = u(ts, 7)?
+            let pa = 8u64
+            let pix = pa + alen
+            let incx = u(ts, pix)?
+            let xl = u(ts, pix + 1u64)?
+            let px = pix + 2u64
+            let pb = px + xl
+            let incy = u(ts, pb + 1u64)?
+            let yl = u(ts, pb + 2u64)?
+            let py = pb + 3u64
+            if single {
+                let alpha = f32v(ts, 5)?
+                let beta = f32v(ts, pb)?
+                let a = vec32(ts, pa, alen)?
+                let x = vec32(ts, px, xl)?
+                let y = vec32(ts, py, yl)?
+                try { blas.Blas.sgemv(tr, m, n, alpha, a, lda, x, incx, beta, mut y, incy)? } catch { e => return err_str(e) }
+                dump32(mut out, y)
+            } else {
+                let alpha = f64v(ts, 5)?
+                let beta = f64v(ts, pb)?
+                let a = vec64(ts, pa, alen)?
+                let x = vec64(ts, px, xl)?
+                let y = vec64(ts, py, yl)?
+                try { blas.Blas.dgemv(tr, m, n, alpha, a, lda, x, incx, beta, mut y, incy)? } catch { e => return err_str(e) }
+                dump64(mut out, y)
+            }
+        } else if op == "sgemm" || op == "dgemm" {
+            let ta = trans(ts, 2)?
+            let tb = trans(ts, 3)?
+            let m = u(ts, 4)?
+            let n = u(ts, 5)?
+            let k = u(ts, 6)?
+            let lda = u(ts, 8)?
+            let alen = u(ts, 9)?
+            let pa = 10u64
+            let plb = pa + alen
+            let ldb = u(ts, plb)?
+            let blen = u(ts, plb + 1u64)?
+            let pb = plb + 2u64
+            let pbeta = pb + blen
+            let ldc = u(ts, pbeta + 1u64)?
+            let clen = u(ts, pbeta + 2u64)?
+            let pc = pbeta + 3u64
+            if single {
+                let alpha = f32v(ts, 7)?
+                let beta = f32v(ts, pbeta)?
+                let a = vec32(ts, pa, alen)?
+                let b = vec32(ts, pb, blen)?
+                let c = vec32(ts, pc, clen)?
+                try { blas.Blas.sgemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, mut c, ldc)? } catch { e => return err_str(e) }
+                dump32(mut out, c)
+            } else {
+                let alpha = f64v(ts, 7)?
+                let beta = f64v(ts, pbeta)?
+                let a = vec64(ts, pa, alen)?
+                let b = vec64(ts, pb, blen)?
+                let c = vec64(ts, pc, clen)?
+                try { blas.Blas.dgemm(ta, tb, m, n, k, alpha, a, lda, b, ldb, beta, mut c, ldc)? } catch { e => return err_str(e) }
+                dump64(mut out, c)
+            }
+        } else {
+            fail std.Malformed { at: 0 }
+        }
+    out
+}
+
+priv fn run_math(ts: [str]) -> str fails { std.Malformed, std.Overflow } {
+    let op = tok(ts, 1)?
+    let out: str = "ok"
+    match op {
+        "m3det" => h32(mut out, math.Mat3.determinant(m3(ts, 2)?))
+        "m4det" => h32(mut out, math.Mat4.determinant(m4(ts, 2)?))
+        "m3inv" => {
+            match math.Mat3.try_inverse(m3(ts, 2)?) {
+                .Some(r) => putm3(mut out, r)
+                .None => out.push(" none")
+            }
+        }
+        "m4inv" => {
+            match math.Mat4.try_inverse(m4(ts, 2)?) {
+                .Some(r) => putm4(mut out, r)
+                .None => out.push(" none")
+            }
+        }
+        "m3mul" => putm3(mut out, math.Mat3.mul(m3(ts, 2)?, m3(ts, 11)?))
+        "m4mul" => putm4(mut out, math.Mat4.mul(m4(ts, 2)?, m4(ts, 18)?))
+        "m3transpose" => putm3(mut out, math.Mat3.transpose(m3(ts, 2)?))
+        "m4transpose" => putm4(mut out, math.Mat4.transpose(m4(ts, 2)?))
+        "m3mulv" => put3(mut out, math.Mat3.mul_vec3(m3(ts, 2)?, v3(ts, 11)?))
+        "m4mulv" => {
+            let r = math.Mat4.mul_vec4(m4(ts, 2)?, v4(ts, 18)?)
+            h32(mut out, r.x)
+            h32(mut out, r.y)
+            h32(mut out, r.z)
+            h32(mut out, r.w)
+        }
+        "look_at" => putm4(mut out, math.Mat4.look_at_rh(v3(ts, 2)?, v3(ts, 5)?, v3(ts, 8)?))
+        "persp_zo" => putm4(mut out, math.Mat4.perspective_rh_zo(f32v(ts, 2)?, f32v(ts, 3)?, f32v(ts, 4)?, f32v(ts, 5)?))
+        "persp_no" => putm4(mut out, math.Mat4.perspective_rh_no(f32v(ts, 2)?, f32v(ts, 3)?, f32v(ts, 4)?, f32v(ts, 5)?))
+        "persp_inf" => putm4(mut out, math.Mat4.perspective_infinite_reverse_rh(f32v(ts, 2)?, f32v(ts, 3)?, f32v(ts, 4)?))
+        "ortho_zo" => putm4(mut out, math.Mat4.orthographic_rh_zo(f32v(ts, 2)?, f32v(ts, 3)?, f32v(ts, 4)?, f32v(ts, 5)?, f32v(ts, 6)?, f32v(ts, 7)?))
+        "ortho_no" => putm4(mut out, math.Mat4.orthographic_rh_no(f32v(ts, 2)?, f32v(ts, 3)?, f32v(ts, 4)?, f32v(ts, 5)?, f32v(ts, 6)?, f32v(ts, 7)?))
+        "qeuler" => putq(mut out, math.Quat.from_euler(euler(ts, 2)?, f32v(ts, 3)?, f32v(ts, 4)?, f32v(ts, 5)?))
+        "qaxis" => putq(mut out, math.Quat.from_axis_angle(v3(ts, 2)?, f32v(ts, 5)?))
+        "qarc" => putq(mut out, math.Quat.from_rotation_arc(v3(ts, 2)?, v3(ts, 5)?))
+        "qslerp" => putq(mut out, math.Quat.slerp(q4(ts, 2)?, q4(ts, 6)?, f32v(ts, 10)?))
+        "qnlerp" => putq(mut out, math.Quat.nlerp(q4(ts, 2)?, q4(ts, 6)?, f32v(ts, 10)?))
+        "qmulv" => put3(mut out, math.Quat.mul_vec3(q4(ts, 2)?, v3(ts, 6)?))
+        "qmul" => putq(mut out, math.Quat.mul(q4(ts, 2)?, q4(ts, 6)?))
+        "qmat3" => putm3(mut out, math.Quat.to_mat3(q4(ts, 2)?))
+        "qmat4" => putm4(mut out, math.Quat.to_mat4(q4(ts, 2)?))
+        "rayaabb" => {
+            let r = math.Ray.new(v3(ts, 2)?, v3(ts, 5)?)
+            let b = math.Aabb.new(v3(ts, 8)?, v3(ts, 11)?)
+            match r.intersect_aabb(b) {
+                .Some(t) => h32(mut out, t)
+                .None => out.push(" none")
+            }
+            out.push(if b.is_empty() { " empty" } else { " nonempty" })
+            out.push(if b.contains(r.origin) { " contains" } else { " notcontains" })
+        }
+        "segseg" => {
+            let c = math.closest_seg_seg(v3(ts, 2)?, v3(ts, 5)?, v3(ts, 8)?, v3(ts, 11)?)
+            put3(mut out, c.point_a)
+            put3(mut out, c.point_b)
+            h32(mut out, c.s)
+            h32(mut out, c.t)
+        }
+        _ => fail std.Malformed { at: 0 }
+    }
+    out
+}
+
+priv fn run_line(line: str) -> str needs { blas.Blas } fails { std.Malformed, std.Overflow } {
+    let ts = line.split(" ")
+    let kind = tok(ts, 0)?
+    if kind == "f32" || kind == "f64" { return run_float(ts)? }
+    if kind == "blas" { return run_blas(ts)? }
+    if kind == "math" { return run_math(ts)? }
+    fail std.Malformed { at: 0 }
+}
+
+priv fn run_all() -> u8 needs { std.sys.Stdio, blas.Blas } {
+    let input = try { std.sys.Stdio.read_all_bytes(std.u64.MAX)? } catch { e => { std.sys.Stdio.eprintln("read failed: $e"); return 2 } }
+    let text = try { input.to_str()? } catch { std.Malformed { .. } => { std.sys.Stdio.eprintln("stdin is not utf8"); return 2 } }
+    let out: str = ""
+    for line in text.lines() {
+        if line.is_empty() { continue }
+        let r = try { run_line(line)? } catch { std.Malformed { .. } | std.Overflow { .. } => "badline" }
+        out.push(r)
+        out.push("\n")
+    }
+    try { std.sys.Stdio.write_out(out)? } catch { e => { std.sys.Stdio.eprintln("write failed: $e"); return 2 } }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    if args.len() > 0u64 && args[0] == "cblas" {
+        provide { blas.cblas.Sys, blas.cblas.Live } { return run_all() }
+    }
+    provide { blas.Ref } { run_all() }
+}

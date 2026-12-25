@@ -1,0 +1,208 @@
+name: oracle
+
+on:
+  workflow_dispatch:
+    inputs:
+      blood_version:
+        description: "Blood version to test: latest or X.Y.Z"
+        required: false
+        default: "latest"
+        type: string
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 13 * * 1'
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION_INPUT: ${{ inputs.blood_version || 'latest' }}
+
+jobs:
+  oracle:
+    name: oracle (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.continue_on_error }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            os: ubuntu-latest
+            platform: linux-x86_64
+            skip_cblas: false
+            continue_on_error: false
+          - name: macos
+            os: macos-15
+            platform: macos-arm64
+            skip_cblas: false
+            continue_on_error: false
+          - name: windows
+            os: windows-latest
+            platform: windows-x86_64
+            skip_cblas: true
+            continue_on_error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install mpmath and OpenBLAS (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libopenblas-dev python3-mpmath
+          python3 -m pip install mpmath
+
+      - name: Install mpmath (macOS)
+        if: runner.os == 'macOS'
+        run: python3 -m pip install mpmath
+
+      - name: Install Blood (Linux, macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh -o "$RUNNER_TEMP/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version "$BLOOD_VERSION_INPUT"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Set up MSVC and Windows SDK (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path -LiteralPath $vswhere)) { throw "vswhere.exe not found at $vswhere" }
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ([string]::IsNullOrWhiteSpace($vsPath)) { throw "No Visual Studio installation with VC.Tools.x86.x64 found." }
+          Import-Module (Join-Path $vsPath "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
+          $before = $env:PATH -split ';'
+          Enter-VsDevShell -VsInstallPath $vsPath -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
+          foreach ($p in ($env:PATH -split ';')) {
+            if ($p -and ($before -notcontains $p)) { $p | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
+          }
+          foreach ($v in @("INCLUDE", "LIB", "LIBPATH", "WindowsSdkDir", "WindowsSDKVersion", "VCToolsInstallDir")) {
+            $val = [System.Environment]::GetEnvironmentVariable($v)
+            if (-not [string]::IsNullOrWhiteSpace($val)) { "$v=$val" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append }
+          }
+          $llvm = Join-Path $env:ProgramFiles "LLVM\bin"
+          if (Test-Path -LiteralPath (Join-Path $llvm "clang.exe")) { $llvm | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
+
+      - name: Install mpmath and Blood (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install mpmath
+          Invoke-WebRequest -Uri https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1 -OutFile "$env:RUNNER_TEMP\install.ps1"
+          pwsh -NoProfile -File "$env:RUNNER_TEMP\install.ps1" -Version $env:BLOOD_VERSION_INPUT
+          (Join-Path $env:LOCALAPPDATA "Programs\Blood\bin") | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Tool versions
+        shell: bash
+        run: |
+          blood --version
+          clang --version
+          python3 --version || python --version
+
+      - name: Drop blas.cblas for the Windows build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python oracle/windows_ref_only.py
+          if ($LASTEXITCODE -ne 0) { throw "windows_ref_only.py failed ($LASTEXITCODE)" }
+
+      - name: blood check and lint
+        shell: bash
+        run: |
+          blood check
+          blood lint
+
+      - name: Build driver (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/blaslink"
+          lib=$(ls /usr/lib/*/libopenblas.so /usr/lib/*/libopenblas.so.0 2>/dev/null | head -1)
+          test -n "$lib"
+          ln -sfn "$lib" "$RUNNER_TEMP/blaslink/libopenblas.so"
+          LIBRARY_PATH="$RUNNER_TEMP/blaslink" blood build math_blas_oracle.main -o bin/driver
+
+      - name: Build driver (macOS)
+        if: runner.os == 'macOS'
+        run: blood build math_blas_oracle.main -o bin/driver
+
+      - name: Build driver (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          blood build math_blas_oracle.main -o bin/driver.exe
+          if ($LASTEXITCODE -ne 0) { throw "blood build failed ($LASTEXITCODE)" }
+
+      - name: Run oracle (Linux, macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: python3 oracle/run_all.py --platform "${{ matrix.platform }}"
+
+      - name: Run oracle (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python oracle/run_all.py --skip-cblas --platform "${{ matrix.platform }}"
+          if ($LASTEXITCODE -ne 0) { throw "oracle failed ($LASTEXITCODE)" }
+
+      - name: Add report to job summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -f results/report.md ]; then cat results/report.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oracle-results-${{ matrix.name }}
+          path: results/
+          if-no-files-found: warn
+
+  combine-report:
+    name: combine report
+    needs: oracle
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download per-OS results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: oracle-results-*
+          path: artifacts
+
+      - name: Combine reports
+        run: |
+          ls -R artifacts || true
+          python3 oracle/combine_reports.py artifacts --out-dir combined
+
+      - name: Add combined report to job summary
+        if: always()
+        run: |
+          if [ -f combined/combined-report.md ]; then cat combined/combined-report.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload combined report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: oracle-combined-report
+          path: |
+            combined/combined-report.md
+            combined/combined-issue.md
+          if-no-files-found: warn
