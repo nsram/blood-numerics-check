@@ -1,4 +1,4 @@
-name: oracle
+name: Numerics Check
 
 on:
   workflow_dispatch:
@@ -21,7 +21,7 @@ env:
 
 jobs:
   oracle:
-    name: oracle (${{ matrix.name }})
+    name: ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.continue_on_error }}
     timeout-minutes: 60
@@ -30,16 +30,19 @@ jobs:
       matrix:
         include:
           - name: linux
+            label: Linux x86_64
             os: ubuntu-latest
             platform: linux-x86_64
             skip_cblas: false
             continue_on_error: false
           - name: macos
+            label: macOS arm64
             os: macos-15
             platform: macos-arm64
             skip_cblas: false
             continue_on_error: false
           - name: windows
+            label: Windows x86_64
             os: windows-latest
             platform: windows-x86_64
             skip_cblas: true
@@ -175,7 +178,7 @@ jobs:
           if-no-files-found: warn
 
   combine-report:
-    name: combine report
+    name: Combined Report
     needs: oracle
     if: always()
     runs-on: ubuntu-latest
