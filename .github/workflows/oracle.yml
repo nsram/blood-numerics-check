@@ -119,9 +119,11 @@ jobs:
           python oracle/windows_ref_only.py
           if ($LASTEXITCODE -ne 0) { throw "windows_ref_only.py failed ($LASTEXITCODE)" }
 
-      - name: blood check and lint
+      - name: Sync packages, check, and lint
         shell: bash
         run: |
+          blood pkg update
+          blood pkg fetch
           blood check
           blood lint
 
