@@ -22,6 +22,10 @@ Findings are split into two tiers:
 * **Hard bugs**: wrong special values, errors above 1 ULP, any `pkg/blas` or `pkg/math` failure. On Blood 0.0.23 these are `std.f32.exp` flushing subnormal results to zero, and `Mat3`/`Mat4` determinant returning NaN instead of +/-Inf on f32 overflow.
 * **Accuracy tracking**: 1 ULP differences against the correctly rounded result, counted per function. Informational.
 
+## rem_euclid reference
+
+Blood 0.0.26 documents `std.f32.rem_euclid` and `std.f64.rem_euclid` as `x % rhs`, shifted by `rhs.abs()` when negative, and wrapped to `0.0` if that shift rounds up to a finite `rhs.abs()`. The wrap keeps the result inside `0 <= result < |rhs|` for finite `rhs`, because adding `|rhs|` to a small negative remainder can round up to exactly `|rhs|` in floating point. The oracle follows this contract: when the remainder is negative and `rem + |rhs|` rounds to finite `|rhs|`, the expected result is `+0.0`. Blood 0.0.24 and earlier returned `|rhs|` in that case, so those versions show hard bug failures in the `rem_euclid` categories.
+
 ## Why these oracles
 
 Blood's internal CI already runs strong external suites for other areas: Wycheproof, Limbo, binsec and ctgrind for crypto, and bsqlite-trust for SQLite. Numerical code has no equivalent external oracle in that CI, so this repo adds one from outside the Blood source tree.

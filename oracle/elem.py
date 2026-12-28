@@ -166,7 +166,9 @@ def expected_fma(F, a, b, c):
     return ("bits", _round_fraction_bits(ex, F.p, F.emin, F.emax, F.ebits))
 
 def expected_rem_euclid(F, x, r):
-    """Rust/IEEE-style: rem = x - r * trunc(x / r); if rem < 0 then rem + |r|. Exact."""
+    """Blood 0.0.26 rule: rem = x - r * trunc(x / r); if rem < 0 then rem + |r|.
+    If that shift rounds up to a finite |r|, the result wraps to +0.0, which keeps
+    0 <= result < |r| for finite r. Exact."""
     if F.isnan(x) or F.isnan(r) or F.isinf(x) or F.iszero(r):
         return ("nan",)
     if F.isinf(r):
@@ -179,11 +181,16 @@ def expected_rem_euclid(F, x, r):
     q = fx / fr
     t = int(q)  # trunc toward zero
     rem = fx - fr * t
-    if rem < 0:
+    shifted = rem < 0
+    if shifted:
         rem += abs(fr)
     if rem == 0:
         return ("bits", F.signbit if F.neg(x) else 0)
-    return ("bits", _round_fraction_bits(rem, F.p, F.emin, F.emax, F.ebits))
+    bits = _round_fraction_bits(rem, F.p, F.emin, F.emax, F.ebits)
+    # Blood 0.0.26 wraps to +0.0 when the shift rounds up to a finite |r|.
+    if shifted and F.finite(r) and bits == (r & ~F.signbit):
+        return ("bits", 0)
+    return ("bits", bits)
 
 def check_result(F, exp, got):
     if exp[0] == "nan":
